@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme {
+  --color-paper: #f4f1ea;
+  --color-ink: #1c1b19;
+  --color-muted: #77726a;
+  --color-line: #dcd6ca;
+  --color-night: #121417;
+  --color-night-2: #1b1e23;
+}
+
+@theme inline {
+  --font-sans: var(--font-ui), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-num), ui-monospace, monospace;
+}
+
+:root {
+  --label-halo: var(--color-paper);
+}
+[data-theme="dark"] {
+  --label-halo: var(--color-night);
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Station names appear as you zoom in; interchanges and line ends always show. */
+.map .label {
+  transition: opacity 0.25s;
+}
+.map[data-zoom="far"] .label:not(.major) {
+  opacity: 0;
+}
+.map .dim {
+  opacity: 0.14;
+  transition: opacity 0.4s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
