@@ -6,11 +6,18 @@ export function clientIp(headers: Headers): string {
   return headers.get("x-forwarded-for")?.split(",")[0]?.trim() || headers.get("x-real-ip") || "0.0.0.0";
 }
 
-let net: { at: number; p: Promise<Network> } | null = null;
-/** The network, kept for a day per server instance. */
-export function serverNetwork(): Promise<Network> {
-  if (!net || Date.now() - net.at > 86_400_000) net = { at: Date.now(), p: loadNetwork().then((l) => l.network) };
+let net: { at: number; p: ReturnType<typeof loadNetwork> } | null = null;
+/** The network (and where it came from), kept for a day per server instance. A failed load is retried next time. */
+export function serverLoad(): ReturnType<typeof loadNetwork> {
+  if (!net || Date.now() - net.at > 86_400_000) {
+    const p = loadNetwork();
+    net = { at: Date.now(), p };
+    p.catch(() => (net = null));
+  }
   return net.p;
+}
+export function serverNetwork(): Promise<Network> {
+  return serverLoad().then((l) => l.network);
 }
 
 export async function readJson(req: Request): Promise<unknown> {

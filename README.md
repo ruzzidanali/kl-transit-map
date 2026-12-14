@@ -68,12 +68,46 @@ For local development, put the same values in `.env.local`.
 - In GitHub → Settings → Secrets and variables → Actions, add `SITE_URL` (your Vercel URL) and `CRON_SECRET` (the same value as in Vercel).
 - `.github/workflows/official-sync.yml` then calls the sync every 5 minutes. Without the token, it does nothing.
 
+## Installable app and push alerts (v3)
+
+- **Install:** on Android, Chrome offers **Install app**. On iPhone, Safari → Share → **Add to Home Screen**; the app shows these steps. The map, planner and guide work offline.
+- **Alerts:** riders tap **🔔 → Turn on alerts**. They then get a notification when a report at a station or line they follow is confirmed, with quiet hours (default 23:00–06:00), at most 6 an hour, and one per report. On iPhone this works only from the installed app (iOS 16.4+).
+
+To turn alerts on:
+1. Generate keys: `npx web-push generate-vapid-keys`.
+2. In Vercel, add `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (`mailto:you@example.com`).
+3. In the Supabase SQL Editor, run `supabase/migrations/0002_push_admin.sql`.
+4. Redeploy.
+
+## Moderation
+
+`/admin` (not linked, not indexed) lets you hide, unhide or delete reports, or hide everything from one network after confirming the count. Set `ADMIN_PASSWORD` (12+ characters) in Vercel.
+- Sign-in is limited to 5 tries per 15 minutes.
+- The session lasts 12 hours in an HttpOnly cookie.
+- Changing the password signs everyone out.
+
+## Security
+
+- **Headers on every page:**
+  - a Content-Security-Policy with a per-request nonce: scripts only from this site and Cloudflare Turnstile;
+  - connections only to Supabase and Turnstile;
+  - Permissions-Policy switching off camera, microphone, USB, Bluetooth, payment and screen capture;
+  - HSTS, `nosniff`, `no-referrer`, COOP.
+- **No third-party analytics, ads or trackers.** Report notes are always rendered as text.
+- **GitHub checks:**
+  - Dependabot (npm + Actions);
+  - CodeQL;
+  - CI that runs tests, the type check and `npm audit --omit=dev --audit-level=high`.
+- **Reporting a problem:** `/.well-known/security.txt` points to `SECURITY_CONTACT` or the repo's issues page.
+- **Public repo:** to let people check the code, make the repo public and set `NEXT_PUBLIC_REPO_URL` (it adds the Code and Report a problem links).
+
 ## Privacy
 
 - **Stays on the phone:** saved trips, followed stations and lines, recent searches, language and theme.
 - **What a report sends:** station, line, type, note, and a random code made on the phone.
 - **Hashing:** that code and the network address are stored only as salted SHA-256 hashes.
-- **Location:** sent once per report, compared with the station (within 400 m), then discarded.
+- **Location:** sent once per report, rounded on the phone to about 100 m, compared with the station (within 400 m), then discarded.
+- **Push alerts (only if turned on):** the phone's push address, followed stations and lines, quiet hours and language. Deleted when alerts are turned off, when the push service says the address is gone, or after 30 days unused.
 - **Deletion:** reports are deleted after 24 hours.
 
 The full text is at `/privacy`.

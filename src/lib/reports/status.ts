@@ -17,6 +17,10 @@ export type Report = {
   stillCount: number;
   clearedCount: number;
   flagCount: number;
+  /** Hidden by the moderator: stays hidden whatever riders vote. */
+  moderated?: boolean;
+  /** When push alerts went out for it (server-side bookkeeping). */
+  pushedAt?: number | null;
 };
 /** `ip` is the hashed network address the vote came from (server-side only). */
 export type Vote = { device: string; vote: "still" | "cleared" | "flag"; at: number; ip?: string };
@@ -26,7 +30,7 @@ const distinct = (votes: Vote[], kind: Vote["vote"]) => new Set(votes.filter((v)
 
 /** The Waze-style rules: confirm with a second rider, clear with two (or the reporter), hide after enough flags. */
 export function computeStatus(
-  r: { source: "rider" | "official"; reporter: string; reporterIp?: string; createdAt: number; votes: Vote[] },
+  r: { source: "rider" | "official"; reporter: string; reporterIp?: string; createdAt: number; votes: Vote[]; moderated?: boolean },
   now: number,
 ): Pick<Report, "status" | "stillCount" | "clearedCount" | "flagCount" | "lastSeenAt"> {
   const stills = r.votes.filter((v) => v.vote === "still");
@@ -39,7 +43,7 @@ export function computeStatus(
   const cleared = distinct(recent, "cleared");
   const counts = { stillCount: distinct(r.votes, "still").size, clearedCount: distinct(r.votes, "cleared").size, flagCount: flags.size, lastSeenAt };
 
-  if (flags.size >= FLAGS_TO_HIDE) return { status: "hidden", ...counts };
+  if (r.moderated || flags.size >= FLAGS_TO_HIDE) return { status: "hidden", ...counts };
   if (r.source === "official") return { status: "confirmed", ...counts };
   if ((cleared.size >= 2 || cleared.has(r.reporter)) && cleared.size >= still.size) return { status: "cleared", ...counts };
   if (still.size >= 1) return { status: "confirmed", ...counts };

@@ -4,7 +4,7 @@ import { I18nProvider, translate } from "@/i18n";
 import type { DictKey } from "@/i18n/en";
 import { useLangOnPage } from "./useLangOnPage";
 
-const PARAS: DictKey[] = ["privacy.phone", "privacy.report", "privacy.location", "privacy.delete", "privacy.notifications"];
+const PARAS: DictKey[] = ["privacy.phone", "privacy.report", "privacy.location", "privacy.push", "privacy.delete", "privacy.notifications"];
 
 export function Privacy() {
   const [lang, setLang] = useLangOnPage();
@@ -26,6 +26,11 @@ export function Privacy() {
             <p key={k}>{t(k)}</p>
           ))}
         </div>
+        <p className="mt-6">
+          <a href="/can-do" className="underline underline-offset-2">
+            {t("canDo.title")} →
+          </a>
+        </p>
       </main>
     </I18nProvider>
   );

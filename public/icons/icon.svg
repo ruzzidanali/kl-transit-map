@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Original mark: three lines meeting at an interchange. Not Rapid KL branding. -->
+  <rect width="512" height="512" fill="#121417"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="44">
+    <path d="M96 400 L256 240 L256 96" stroke="#d50032"/>
+    <path d="M96 256 L416 256" stroke="#f2a900"/>
+    <path d="M256 416 L256 256 L400 112" stroke="#26a65b"/>
+  </g>
+  <circle cx="256" cy="256" r="58" fill="#f4f1ea" stroke="#121417" stroke-width="18"/>
+</svg>

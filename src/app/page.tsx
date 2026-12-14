@@ -1,12 +1,13 @@
 import { TransitApp } from "@/components/TransitApp";
 import { layoutFor } from "@/data/layout";
-import { loadNetwork } from "@/lib/loadNetwork";
+import { serverLoad } from "@/server/request";
 
-/** Rebuilt once a day with the latest official timetable. */
-export const revalidate = 86400;
+let cachedLayout: { net: unknown; layout: ReturnType<typeof layoutFor> } | null = null;
 
+/** Rendered per request (each page view gets its own CSP nonce); the timetable itself is cached for a day. */
 export default async function Page() {
-  const { network, source } = await loadNetwork();
-  const layout = layoutFor(network);
+  const { network, source } = await serverLoad();
+  if (cachedLayout?.net !== network) cachedLayout = { net: network, layout: layoutFor(network) };
+  const layout = cachedLayout.layout;
   return <TransitApp network={network} layout={layout} source={source} />;
 }

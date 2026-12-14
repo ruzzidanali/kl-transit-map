@@ -8,6 +8,10 @@ export type Saved = {
   theme: "light" | "dark" | null;
   /** Random, made on this phone; used only for report limits and votes. */
   deviceId: string;
+  /** The install hint was dismissed on this phone. */
+  installHintDismissed?: boolean;
+  /** Push alerts on this phone: quiet hours in minutes of the day (KL), last daily re-sync. */
+  alerts: { on: boolean; quiet: { from: number; to: number } | null; lastSync: number } | null;
 };
 
 const KEY = "kl-transit:v1";
@@ -20,7 +24,7 @@ const uuid = () =>
         return (c === "x" ? r : (r & 3) | 8).toString(16);
       });
 
-const defaults = (): Saved => ({ v: 1, savedTrips: [], following: { stations: [], lines: [] }, recent: [], lang: null, theme: null, deviceId: uuid() });
+const defaults = (): Saved => ({ v: 1, savedTrips: [], following: { stations: [], lines: [] }, recent: [], lang: null, theme: null, deviceId: uuid(), alerts: null });
 
 const browserStorage = (): Storage | null => {
   try {
@@ -29,6 +33,14 @@ const browserStorage = (): Storage | null => {
     return null;
   }
 };
+
+const minute = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < 1440;
+function parseAlerts(a: unknown): Saved["alerts"] {
+  if (!a || typeof a !== "object") return null;
+  const x = a as { on?: unknown; quiet?: { from?: unknown; to?: unknown } | null; lastSync?: unknown };
+  const quiet = x.quiet && minute(x.quiet.from) && minute(x.quiet.to) ? { from: x.quiet.from, to: x.quiet.to } : null;
+  return { on: x.on === true, quiet, lastSync: typeof x.lastSync === "number" ? x.lastSync : 0 };
+}
 
 const strings = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
 
@@ -52,6 +64,8 @@ export function loadSaved(storage: Storage | null = browserStorage()): Saved {
       lang: p.lang === "ms" || p.lang === "en" ? p.lang : null,
       theme: p.theme === "light" || p.theme === "dark" ? p.theme : null,
       deviceId: typeof p.deviceId === "string" && p.deviceId.length >= 16 ? p.deviceId : d.deviceId,
+      installHintDismissed: p.installHintDismissed === true,
+      alerts: parseAlerts(p.alerts),
     };
   } catch {
     return d;

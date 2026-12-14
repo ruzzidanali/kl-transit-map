@@ -21,3 +21,8 @@ export function nearestStation<S extends { lat: number; lon: number }>(stations:
   }
   return best;
 }
+
+/** Report locations leave the phone rounded to 3 decimals (about 110 m). */
+export function roundCoord(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}

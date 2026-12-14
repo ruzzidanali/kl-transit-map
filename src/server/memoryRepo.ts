@@ -9,6 +9,7 @@ export class MemoryRepo implements ReportsRepo {
   private contributions: Contribution[] = [];
   private votes = new Map<string, (Vote & { id: string })[]>();
   private meta = new Map<string, string>();
+  private loginFailures: { ip: string; at: number }[] = [];
   private seq = 0;
 
   async findActiveDuplicate(stationId: string, lineId: string | null, kind: Report["kind"], sinceMs: number) {
@@ -63,6 +64,46 @@ export class MemoryRepo implements ReportsRepo {
       }
     this.contributions = this.contributions.filter((c) => this.reports.has(c.reportId));
     return n;
+  }
+  async listForAdmin(sinceMs: number) {
+    const out = [];
+    for (const r of this.reports.values()) {
+      if (r.createdAt < sinceMs) continue;
+      out.push({ ...r, networkCount: (await this.networkReports(r.id, sinceMs)).length });
+    }
+    return out.sort((a, b) => b.createdAt - a.createdAt);
+  }
+  async moderate(id: string, action: "hide" | "unhide" | "delete") {
+    const r = this.reports.get(id);
+    if (!r) return;
+    if (action === "delete") {
+      this.reports.delete(id);
+      this.votes.delete(id);
+      this.contributions = this.contributions.filter((c) => c.reportId !== id);
+    } else if (action === "hide") this.reports.set(id, { ...r, moderated: true, status: "hidden", note: null });
+    else this.reports.set(id, { ...r, moderated: false });
+  }
+  async networkReports(id: string, sinceMs: number) {
+    const ip = this.contributions.find((c) => c.reportId === id && c.reporter)?.ip;
+    if (!ip) return [];
+    return [...new Set(this.contributions.filter((c) => c.reporter && c.ip === ip && c.at >= sinceMs && this.reports.has(c.reportId)).map((c) => c.reportId))];
+  }
+  async countLoginFailures(ip: string, sinceMs: number) {
+    return this.loginFailures.filter((f) => f.ip === ip && f.at >= sinceMs).length;
+  }
+  async logLoginFailure(ip: string, at: number) {
+    this.loginFailures.push({ ip, at });
+  }
+  async trimLoginFailures(now: number) {
+    const before = this.loginFailures.length;
+    this.loginFailures = this.loginFailures.filter((f) => now - f.at < 86_400_000);
+    return before - this.loginFailures.length;
+  }
+  async markPushed(id: string, at: number) {
+    const r = this.reports.get(id);
+    if (!r || r.pushedAt) return false;
+    this.reports.set(id, { ...r, pushedAt: at });
+    return true;
   }
   async getMeta(key: string) {
     return this.meta.get(key) ?? null;

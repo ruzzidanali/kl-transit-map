@@ -1,6 +1,8 @@
 import type { Network } from "@/lib/network";
 import type { ReportKind } from "@/lib/reports/status";
 import { cleanNote } from "./checks";
+import { notify, type SendFn } from "./push";
+import type { PushRepo } from "./pushRepo";
 import type { ReportsRepo } from "./repo";
 
 /** How posts name each line, in English and Malay, besides "<name> Line" / "Laluan <name>". */
@@ -57,7 +59,7 @@ type Tweet = { id: string; text: string; created_at?: string };
  * Read new @MyRapidKL posts and store the ones about the network as official reports.
  * Off (no requests at all) when no X token is configured.
  */
-export async function syncOfficial(ctx: { repo: ReportsRepo; net: Network; token: string | undefined; fetchFn: typeof fetch; now: number }): Promise<{ added: number; sinceId?: string }> {
+export async function syncOfficial(ctx: { repo: ReportsRepo; net: Network; token: string | undefined; fetchFn: typeof fetch; now: number; push?: { repo: PushRepo; send: SendFn | null } }): Promise<{ added: number; sinceId?: string }> {
   const { repo, net, token, fetchFn, now } = ctx;
   if (!token) return { added: 0 };
   const get = async (url: string) => {
@@ -79,12 +81,15 @@ export async function syncOfficial(ctx: { repo: ReportsRepo; net: Network; token
     const m = matchPost(tw.text, net);
     if (!m) continue;
     const at = tw.created_at ? Date.parse(tw.created_at) : now;
-    await repo.insertReport(
-      { stationId: m.stationId, lineId: m.lineId, kind: m.kind, note: cleanNote(tw.text), source: "official", sourceUrl: `https://x.com/MyRapidKL/status/${tw.id}`, createdAt: at, lastSeenAt: at, status: "confirmed", stillCount: 0, clearedCount: 0, flagCount: 0 },
-      "",
-      "",
-    );
+    const report = { stationId: m.stationId, lineId: m.lineId, kind: m.kind, note: cleanNote(tw.text), source: "official" as const, sourceUrl: `https://x.com/MyRapidKL/status/${tw.id}`, createdAt: at, lastSeenAt: at, status: "confirmed" as const, stillCount: 0, clearedCount: 0, flagCount: 0 };
+    const id = await repo.insertReport(report, "", "");
     added++;
+    // Official posts are confirmed at once; alert followers if the post is recent (not an old one from a first sync).
+    if (ctx.push?.send && now - at < 60 * 60_000 && (await repo.markPushed(id, now))) {
+      try {
+        await notify({ ...report, id }, { pushRepo: ctx.push.repo, net, send: ctx.push.send, now });
+      } catch {}
+    }
   }
   if (page.meta?.newest_id) await repo.setMeta("x_since_id", page.meta.newest_id);
   return { added, sinceId: page.meta?.newest_id };

@@ -12,18 +12,40 @@ import {
 } from "@/lib/reports/rules";
 import { computeStatus, type Report, type Vote } from "@/lib/reports/status";
 import { cleanNote, distanceM, hashId } from "./checks";
+import { notify, type SendFn } from "./push";
+import type { PushRepo } from "./pushRepo";
 import type { ReportsRepo } from "./repo";
 
-export type HandlerCtx = { repo: ReportsRepo | null; ip: string; now: number; net: Network; verify: (token: string | undefined, ip: string) => Promise<boolean> };
+export type HandlerCtx = {
+  repo: ReportsRepo | null;
+  ip: string;
+  now: number;
+  net: Network;
+  verify: (token: string | undefined, ip: string) => Promise<boolean>;
+  /** Push alerts; absent or `send: null` when VAPID keys aren't configured. */
+  push?: { repo: PushRepo; send: SendFn | null };
+};
+
+/** The first time a report becomes confirmed, alert the riders who follow it. Never fails the request. */
+export async function pushIfNewlyConfirmed(ctx: HandlerCtx, report: Report, status: Report["status"]) {
+  if (status !== "confirmed" || !ctx.repo || !ctx.push?.send) return;
+  try {
+    if (!(await ctx.repo.markPushed(report.id, ctx.now))) return;
+    const fresh = (await ctx.repo.getReport(report.id)) ?? report;
+    await notify(fresh, { pushRepo: ctx.push.repo, net: ctx.net, send: ctx.push.send, now: ctx.now });
+  } catch {
+    // An alert failing must never lose the report or the vote.
+  }
+}
 export type HandlerResult = { status: number; json: unknown };
 
 const MIN = 60_000;
 const bad = (error: string): HandlerResult => ({ status: 400, json: { error } });
 const isDevice = (v: unknown): v is string => typeof v === "string" && v.length >= 16 && v.length <= 64;
 
-async function recompute(repo: ReportsRepo, report: Report, now: number) {
+export async function recompute(repo: ReportsRepo, report: Report, now: number) {
   const [votes, reporter] = await Promise.all([repo.votesOf(report.id), repo.reporterOf(report.id)]);
-  const fields = computeStatus({ source: report.source, reporter: reporter?.device ?? "", reporterIp: reporter?.ip, createdAt: report.createdAt, votes }, now);
+  const fields = computeStatus({ source: report.source, reporter: reporter?.device ?? "", reporterIp: reporter?.ip, createdAt: report.createdAt, votes, moderated: report.moderated }, now);
   // A hidden report keeps no text: phones still receive the row (so it disappears), not the note.
   await repo.updateComputed(report.id, fields.status === "hidden" ? { ...fields, note: null } : fields);
   return fields;
@@ -80,6 +102,7 @@ async function createReport(body: unknown, ctx: HandlerCtx): Promise<HandlerResu
     await repo.logContribution(dup.id, station.id, device, ip, now);
     await repo.addVote(dup.id, device, "still", now, ip);
     const fields = await recompute(repo, dup, now);
+    await pushIfNewlyConfirmed(ctx, dup, fields.status);
     return { status: 201, json: { id: dup.id, merged: true, status: fields.status } };
   }
   const id = await repo.insertReport(
@@ -109,5 +132,6 @@ async function vote(id: string, body: unknown, ctx: HandlerCtx): Promise<Handler
     return { status: 429, json: { error: "limit" } };
   await repo.addVote(id, hashId(b.deviceId), kind, now, ip);
   const fields = await recompute(repo, report, now);
+  await pushIfNewlyConfirmed(ctx, report, fields.status);
   return { status: 200, json: { id, ...fields } };
 }

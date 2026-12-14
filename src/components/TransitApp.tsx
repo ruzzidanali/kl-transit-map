@@ -5,13 +5,17 @@ import type { Layout } from "@/data/layout";
 import { I18nProvider, pickLang, translate, type Lang } from "@/i18n";
 import type { DictKey } from "@/i18n/en";
 import { clearSaved, loadSaved, saveSaved, type Saved } from "@/lib/store";
-import { nearestStation } from "@/lib/geo";
+import { nearestStation, roundCoord } from "@/lib/geo";
+import { decodeHandover, mergeHandover, platformOf } from "@/lib/install";
+import { alertsMode, needsResync, pushSupported, syncAlerts, turnOffAlerts, turnOnAlerts, type AlertsMode } from "@/lib/push/client";
 import { alertsFor } from "@/lib/reports/alerts";
 import { createReportsClient } from "@/lib/reports/client";
 import { effectsFrom } from "@/lib/reports/effects";
 import { REPORT_RADIUS_M } from "@/lib/reports/rules";
 import type { Report, ReportKind } from "@/lib/reports/status";
 import { AlertBanner } from "./AlertBanner";
+import { AlertsSheet } from "./AlertsSheet";
+import { InstallHint } from "./InstallHint";
 import { SEVERITY } from "./reportStyle";
 import { SavedTrips } from "./SavedTrips";
 import { Turnstile, type TurnstileHandle } from "./Turnstile";
@@ -28,8 +32,10 @@ import { StationSearch } from "./StationSearch";
 import { TripResult } from "./TripResult";
 
 type Props = { network: Network; layout: Layout; source: "live" | "bundled" };
+/** Public code repository (set NEXT_PUBLIC_REPO_URL); only https links are shown. */
+const REPO = /^https:\/\//.test(process.env.NEXT_PUBLIC_REPO_URL ?? "") ? process.env.NEXT_PUBLIC_REPO_URL! : "";
 /** A trip, plus the arrive-by answer when that mode was used (leaveAt null = nothing arrives in time). */
-type PlannedTrip = Trip & { arriveBy?: { leaveAt: number | null; target: number }; notes?: TripNote[]; blocked?: boolean };
+type PlannedTrip = Trip & { arriveBy?: { leaveAt: number | null; target: number }; notes?: TripNote[]; blocked?: boolean; changed?: boolean };
 const SPEEDS = [1, 10, 60] as const;
 
 /** A Date for today (KL time) at the given "HH:MM". */
@@ -65,8 +71,33 @@ export function TransitApp({ network: net, layout, source }: Props) {
   const client = useMemo(() => createReportsClient({ url: process.env.NEXT_PUBLIC_SUPABASE_URL, anonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY }), []);
   const { reports, live } = useReports(client);
   const [planReports, setPlanReports] = useState<Report[]>([]);
+  const [ignoreReports, setIgnoreReports] = useState(false);
   const [reportingAt, setReportingAt] = useState<string | null>(null);
   const [nearMsg, setNearMsg] = useState<DictKey | null>(null);
+  const [offline, setOffline] = useState(false);
+  // Push alerts.
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [aMode, setAMode] = useState<AlertsMode>("unavailable");
+  const [aBusy, setABusy] = useState(false);
+  const [aMsg, setAMsg] = useState<DictKey | null>(null);
+  const [iosApp, setIosApp] = useState(false);
+  const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "";
+  useEffect(() => {
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
+    const p = platformOf(navigator.userAgent, standalone);
+    setIosApp(p === "ios-app");
+    setAMode(alertsMode(p, pushSupported(), !!VAPID));
+  }, [VAPID]);
+  useEffect(() => {
+    const on = () => setOffline(!navigator.onLine);
+    on();
+    window.addEventListener("online", on);
+    window.addEventListener("offline", on);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", on);
+    };
+  }, []);
   const [banners, setBanners] = useState<Report[]>([]);
   const seen = useRef(new Set<string>());
   // One bot-check token for votes, reset after every use (tokens work once).
@@ -123,7 +154,14 @@ export function TransitApp({ network: net, layout, source }: Props) {
     read.current = true;
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     setReducedMotion(mq.matches);
-    const s = loadSaved();
+    let s = loadSaved();
+    // Saved trips carried over from Safari into the installed iPhone app (link #fragment; never sent to a server).
+    const handover = decodeHandover(window.location.hash);
+    if (handover) {
+      s = mergeHandover(s, handover);
+      saveSaved(s);
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
     setSaved(s);
     setLang(pickLang(s.lang, navigator.language || "en"));
     setTheme(s.theme ?? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
@@ -131,6 +169,11 @@ export function TransitApp({ network: net, layout, source }: Props) {
     const ok = (id: string | null) => (id && net.stations.some((s) => s.id === id) ? id : null);
     setFrom(ok(q.get("from")));
     setTo(ok(q.get("to")));
+    // Deep links from push notifications: open that station's card, or show that line.
+    const st = ok(q.get("station"));
+    if (st) setSelected(st);
+    const ln = q.get("line");
+    if (ln && net.lines.some((l) => l.id === ln)) setIsolated(ln);
     const at = q.get("at");
     const by = q.get("by");
     if (at && /^\d{2}:\d{2}$/.test(at)) {
@@ -179,19 +222,24 @@ export function TransitApp({ network: net, layout, source }: Props) {
       // "Arrive by 00:20" asked in the evening means tonight, i.e. tomorrow's date.
       let target = todayAt(leaveAt);
       if (target.getTime() < now().getTime() - 60_000) target = new Date(target.getTime() + 86_400_000);
-      const res = planArriveBy(net, from, to, target, effectsFrom(planReports, now()));
+      const used = ignoreReports ? [] : planReports;
+      const res = planArriveBy(net, from, to, target, effectsFrom(used, now()));
       const found = "leaveAt" in res ? res.trip : res.earliest;
       if (!found) return null;
       return Object.assign(found, {
         arriveBy: { leaveAt: "leaveAt" in res ? klSeconds(res.leaveAt) : null, target: klSeconds(target) },
         notes: tripNotes(found, planReports, now()),
+        changed: !ignoreReports && effectsFrom(planReports, now()).length > 0,
         blocked: res.blockedFallback,
       });
     }
-    const res = planWithReports(net, from, to, mode === "at" && leaveAt ? todayAt(leaveAt) : now(), planReports, now());
-    return res.trip ? Object.assign(res.trip, { notes: res.notes, blocked: res.blockedFallback }) : null;
+    const used = ignoreReports ? [] : planReports;
+    const res = planWithReports(net, from, to, mode === "at" && leaveAt ? todayAt(leaveAt) : now(), used, now());
+    // Notes always show what riders report, even when the plan ignores them.
+    const notes = ignoreReports && res.trip ? tripNotes(res.trip, planReports, now()) : res.notes;
+    return res.trip ? Object.assign(res.trip, { notes, blocked: res.blockedFallback, changed: !ignoreReports && effectsFrom(planReports, now()).length > 0 }) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [net, from, to, leaveAt, mode, minute, planReports]);
+  }, [net, from, to, leaveAt, mode, minute, planReports, ignoreReports]);
 
   // New reports touching this trip or anything followed become banners (each once).
   useEffect(() => {
@@ -235,12 +283,50 @@ export function TransitApp({ network: net, layout, source }: Props) {
     update((s) => ({ ...s, following: { ...s.following, stations: s.following.stations.includes(id) ? s.following.stations.filter((x) => x !== id) : [...s.following.stations, id] } }));
   const toggleFollowLine = (id: string) =>
     update((s) => ({ ...s, following: { ...s.following, lines: s.following.lines.includes(id) ? s.following.lines.filter((x) => x !== id) : [...s.following.lines, id] } }));
+  const topics = (s: Saved) => ({ stations: s.following.stations, lines: s.following.lines, quiet: s.alerts?.quiet ?? null, lang });
+  const markExpired = () => {
+    update((s) => ({ ...s, alerts: s.alerts ? { ...s.alerts, on: false } : null }));
+    setAMsg("alerts.expired");
+  };
+  const alertsOn = async () => {
+    if (!saved) return;
+    setABusy(true);
+    setAMsg(null);
+    const res = await turnOnAlerts(VAPID, topics(saved), voteToken);
+    voteBot.current?.reset();
+    setABusy(false);
+    if (res === "on") update((s) => ({ ...s, alerts: { on: true, quiet: s.alerts?.quiet ?? { from: 23 * 60, to: 6 * 60 }, lastSync: Date.now() } }));
+    else setAMsg(res === "denied" ? "alerts.denied" : "alerts.failed");
+  };
+  const alertsOff = async () => {
+    setABusy(true);
+    await turnOffAlerts();
+    setABusy(false);
+    update((s) => ({ ...s, alerts: s.alerts ? { ...s.alerts, on: false } : null }));
+  };
+  // Follows or quiet hours changed while alerts are on: tell the server (no new data, just the new topics).
+  const topicKey = saved ? JSON.stringify(topics(saved)) : "";
+  const lastTopicKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!saved?.alerts?.on || aMode !== "ready") return;
+    const first = lastTopicKey.current === null;
+    lastTopicKey.current = topicKey;
+    // The first run is the daily re-sync (at most once a day); later runs are real changes.
+    if (first && !needsResync(saved.alerts.lastSync, Date.now())) return;
+    void syncAlerts(topics(saved), first).then((r) => {
+      if (r === "expired") markExpired();
+      else if (r === "ok") update((s) => ({ ...s, alerts: s.alerts ? { ...s.alerts, lastSync: Date.now() } : null }));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topicKey, aMode, saved?.alerts?.on]);
+
   const reportNearest = () => {
     if (!navigator.geolocation) return setNearMsg("report.locationDenied");
     setNearMsg("report.locating");
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const st = nearestStation(net.stations, { lat: pos.coords.latitude, lon: pos.coords.longitude }, REPORT_RADIUS_M);
+        // Same rounding as the report itself, so "nearest" matches what the server will check.
+        const st = nearestStation(net.stations, { lat: roundCoord(pos.coords.latitude), lon: roundCoord(pos.coords.longitude) }, REPORT_RADIUS_M);
         if (!st) return setNearMsg("report.noneNear");
         setNearMsg(null);
         setReportingAt(st.id);
@@ -342,6 +428,17 @@ export function TransitApp({ network: net, layout, source }: Props) {
         </div>
         <button
           onClick={() => {
+            setAlertsOpen((o) => !o);
+            setSelected(null);
+          }}
+          aria-label={t("alerts.open")}
+          aria-pressed={alertsOpen}
+          className="pointer-events-auto grid h-9 w-9 place-items-center rounded-full border border-line bg-paper/85 shadow-sm backdrop-blur dark:border-white/10 dark:bg-night-2/85"
+        >
+          {saved?.alerts?.on ? "🔔" : "🔕"}
+        </button>
+        <button
+          onClick={() => {
             const next = lang === "ms" ? "en" : "ms";
             setLang(next);
             update((s) => ({ ...s, lang: next }));
@@ -371,7 +468,21 @@ export function TransitApp({ network: net, layout, source }: Props) {
           <h1 className="text-xl font-semibold tracking-tight">{t("app.title")}</h1>
         </header>
 
-        {selected ? (
+        {alertsOpen && saved ? (
+          <AlertsSheet
+            net={net}
+            saved={saved}
+            mode={aMode}
+            busy={aBusy}
+            message={aMsg ?? (iosApp && !saved.alerts?.on && saved.following.stations.length + saved.following.lines.length === 0 ? "alerts.followAgain" : null)}
+            onTurnOn={() => void alertsOn()}
+            onTurnOff={() => void alertsOff()}
+            onQuiet={(q) => update((s) => ({ ...s, alerts: { on: !!s.alerts?.on, quiet: q, lastSync: s.alerts?.lastSync ?? 0 } }))}
+            onUnfollowStation={toggleFollowStation}
+            onUnfollowLine={toggleFollowLine}
+            onClose={() => setAlertsOpen(false)}
+          />
+        ) : selected ? (
           <StationCard
             net={net}
             stationId={selected}
@@ -433,6 +544,11 @@ export function TransitApp({ network: net, layout, source }: Props) {
 
             {trip === null && <p className="rounded-xl bg-ink/5 p-3 text-sm dark:bg-white/5">{t("plan.noTrains")}</p>}
             {trip && <TripResult net={net} trip={trip} arriveBy={trip.arriveBy} notes={trip.notes} blocked={trip.blocked} saved={isSaved} onSave={saveTrip} />}
+            {trip && (trip.changed || ignoreReports) && (
+              <button onClick={() => setIgnoreReports((v) => !v)} className="text-sm underline underline-offset-2">
+                {ignoreReports ? t("trip.withReports") : t("trip.withoutReports")}
+              </button>
+            )}
 
             {!from && !to && (
               <div className="space-y-4 text-sm text-muted">
@@ -456,11 +572,12 @@ export function TransitApp({ network: net, layout, source }: Props) {
                 ⚠ {t("report.nearest")}
               </button>
               <p className="text-center text-[11px] text-muted">
-                {!client.available ? t("reports.unavailable") : live === "live" ? `● ${t("reports.live")}` : t("reports.reconnecting")}
+                {offline ? t("reports.offline") : !client.available ? t("reports.unavailable") : live === "live" ? `● ${t("reports.live")}` : t("reports.reconnecting")}
               </p>
               {nearMsg && <p role="status" className="text-sm text-muted">{t(nearMsg)}</p>}
             </div>
             {client.available && <Turnstile ref={voteBot} onToken={setVoteToken} />}
+            {saved && <InstallHint saved={saved} onDismiss={() => update((s) => ({ ...s, installHintDismissed: true }))} />}
             <a href="/guide" className="block text-sm font-medium underline underline-offset-2">
               {t("guide.link")}
             </a>
@@ -476,10 +593,26 @@ export function TransitApp({ network: net, layout, source }: Props) {
             </a>{" "}
             · {source === "live" ? t("app.dataLive") : t("app.dataBundled")}. {t("app.notAffiliated")}
           </p>
-          <p className="flex gap-3">
+          <p className="flex flex-wrap gap-x-3 gap-y-1">
             <a className="underline" href="/privacy">
               {t("settings.privacy")}
             </a>
+            <a className="underline" href="/terms">
+              {t("footer.terms")}
+            </a>
+            <a className="underline" href="/can-do">
+              {t("footer.canDo")}
+            </a>
+            {REPO && (
+              <>
+                <a className="underline" href={REPO} target="_blank" rel="noreferrer">
+                  {t("footer.code")}
+                </a>
+                <a className="underline" href={`${REPO.replace(/\/$/, "")}/issues`} target="_blank" rel="noreferrer">
+                  {t("footer.problem")}
+                </a>
+              </>
+            )}
             <button
               className="underline"
               onClick={() => {

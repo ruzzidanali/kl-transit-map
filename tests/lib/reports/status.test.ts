@@ -58,3 +58,10 @@ describe("isActive", () => {
     expect(isActive(r({ status: "hidden" }), T0)).toBe(false);
   });
 });
+
+describe("moderated reports", () => {
+  it("stay hidden whatever the votes say", () => {
+    const votes = [{ device: "b", vote: "still" as const, at: T0 + min, ip: "x" }];
+    expect(computeStatus({ ...base, moderated: true, votes }, T0 + 2 * min).status).toBe("hidden");
+  });
+});

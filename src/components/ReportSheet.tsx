@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { lineName, useT } from "@/i18n";
 import type { DictKey } from "@/i18n/en";
+import { roundCoord } from "@/lib/geo";
 import type { Network } from "@/lib/network";
 import type { ReportsClient } from "@/lib/reports/client";
 import { NOTE_MAX, REPORT_KINDS } from "@/lib/reports/rules";
@@ -33,7 +34,7 @@ export function ReportSheet({ net, stationId, deviceId, client, onClose, onSent 
     setState({ busy: true, msg: "report.sending", done: false });
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
-        const res = await client.create({ stationId, lineId: lineId || null, kind, note: note.trim() || undefined, lat: pos.coords.latitude, lon: pos.coords.longitude, deviceId, turnstileToken: token });
+        const res = await client.create({ stationId, lineId: lineId || null, kind, note: note.trim() || undefined, lat: roundCoord(pos.coords.latitude), lon: roundCoord(pos.coords.longitude), deviceId, turnstileToken: token });
         bot.current?.reset(); // each token works once
         if (res.ok) {
           setState({ busy: false, msg: res.merged ? "report.merged" : "report.sent", done: true });

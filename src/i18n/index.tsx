@@ -2,19 +2,12 @@
 
 import { createContext, useCallback, useContext, type ReactNode } from "react";
 import { en, type DictKey } from "./en";
-import { ms } from "./ms";
 import type { Lang } from "./pick";
+import { translate } from "./translate";
 
 export { pickLang, type Lang } from "./pick";
+export { translate } from "./translate";
 export type T = (key: DictKey, vars?: Record<string, string | number>) => string;
-
-const dicts = { en, ms };
-
-/** Fill `{name}` placeholders. */
-export function translate(lang: Lang, key: DictKey, vars?: Record<string, string | number>): string {
-  const s: string = dicts[lang][key] ?? en[key] ?? key;
-  return vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s;
-}
 
 const Ctx = createContext<Lang>("en");
 
