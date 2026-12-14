@@ -13,11 +13,15 @@ export function riders(r: Report) {
 export function ReportList({ reports, available, onVote, now }: { reports: Report[]; available: boolean; onVote: (id: string, v: "still" | "cleared" | "flag") => Promise<boolean>; now: number }) {
   const t = useT();
   const [voted, setVoted] = useState<Record<string, string>>({});
+  const [failed, setFailed] = useState<string | null>(null);
   if (!available) return <p className="text-sm text-muted">{t("reports.unavailable")}</p>;
   if (!reports.length) return <p className="text-sm text-muted">{t("reports.none")}</p>;
   const vote = async (id: string, v: "still" | "cleared" | "flag") => {
     setVoted((m) => ({ ...m, [id]: v }));
-    if (!(await onVote(id, v)))
+    setFailed(null);
+    const ok = await onVote(id, v);
+    if (!ok) setFailed(id);
+    if (!ok)
       setVoted((m) => {
         const next = { ...m };
         delete next[id];
@@ -55,6 +59,7 @@ export function ReportList({ reports, available, onVote, now }: { reports: Repor
               )}{" "}
               · {mins < 1 ? t("reports.justNow") : t("reports.ago", { n: mins })}
             </p>
+            {failed === r.id && <p role="status" className="mt-1.5 text-xs text-red-700 dark:text-red-300">{t("report.failed")}</p>}
             {r.source === "rider" &&
               (voted[r.id] ? (
                 <p className="mt-1.5 text-xs text-muted">{t("reports.thanks")}</p>

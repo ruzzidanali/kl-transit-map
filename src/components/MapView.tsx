@@ -3,6 +3,7 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, type Ref } from "react";
 import { gsap } from "gsap";
 import { useT } from "@/i18n";
+import { PointerTracker } from "@/lib/gestures";
 import type { Layout } from "@/data/layout";
 import { LABELS, type LabelSpot } from "@/data/labels";
 import { toPathD, type P } from "@/lib/geometry";
@@ -122,9 +123,9 @@ export function MapView({ net, layout, geo, route, routeStations, isolated, sele
   useEffect(() => {
     const el = svg.current;
     if (!el) return;
-    const pointers = new Map<number, { x: number; y: number }>();
+    const tracker = new PointerTracker();
     let moved = 0;
-    let pinch: { d: number; k: number; cx: number; cy: number } | null = null;
+    let pinchK = view.current.k;
     const zoomAt = (cx: number, cy: number, k: number) => {
       const v = view.current;
       const nk = Math.min(MAX_K, Math.max(MIN_K, k));
@@ -139,40 +140,35 @@ export function MapView({ net, layout, geo, route, routeStations, isolated, sele
     };
     const down = (e: PointerEvent) => {
       gsap.killTweensOf(view.current);
-      pointers.set(e.pointerId, local(e));
-      moved = 0;
-      if (pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: view.current.k, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
-      }
+      const p = local(e);
+      tracker.down(e.pointerId, p.x, p.y, e.isPrimary);
+      if (e.isPrimary) moved = 0;
+      if (tracker.count === 2) pinchK = view.current.k;
     };
     const move = (e: PointerEvent) => {
-      const prev = pointers.get(e.pointerId);
-      if (!prev) return;
       const p = local(e);
-      pointers.set(e.pointerId, p);
-      if (pointers.size === 2 && pinch) {
-        const [a, b] = [...pointers.values()];
-        zoomAt(pinch.cx, pinch.cy, (pinch.k * Math.hypot(a.x - b.x, a.y - b.y)) / pinch.d);
+      const g = tracker.move(e.pointerId, p.x, p.y);
+      if (!g) return;
+      if (g.kind === "pinch") {
+        zoomAt(g.cx, g.cy, pinchK * g.scale);
         moved += 10;
         return;
       }
-      const dx = p.x - prev.x;
-      const dy = p.y - prev.y;
-      moved += Math.abs(dx) + Math.abs(dy);
+      moved += Math.abs(g.dx) + Math.abs(g.dy);
       if (moved > 4) el.setPointerCapture?.(e.pointerId);
-      view.current.x += dx;
-      view.current.y += dy;
+      view.current.x += g.dx;
+      view.current.y += g.dy;
       apply();
     };
     const up = (e: PointerEvent) => {
-      pointers.delete(e.pointerId);
-      if (pointers.size < 2) pinch = null;
-      if (moved <= 4) {
+      tracker.up(e.pointerId);
+      if (e.type === "pointerup" && moved <= 4) {
         const target = (e.target as Element).closest?.("[data-station]");
         if (target) onStation(target.getAttribute("data-station")!);
       }
     };
+    // iOS Safari's own pinch-zoom of the page would fight the map's pinch.
+    const noPageZoom = (e: Event) => e.preventDefault();
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       gsap.killTweensOf(view.current);
@@ -183,13 +179,19 @@ export function MapView({ net, layout, geo, route, routeStations, isolated, sele
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
+    el.addEventListener("lostpointercapture", up);
     el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("gesturestart", noPageZoom);
+    el.addEventListener("gesturechange", noPageZoom);
     return () => {
       el.removeEventListener("pointerdown", down);
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
+      el.removeEventListener("lostpointercapture", up);
       el.removeEventListener("wheel", wheel);
+      el.removeEventListener("gesturestart", noPageZoom);
+      el.removeEventListener("gesturechange", noPageZoom);
     };
   }, [onStation]);
 

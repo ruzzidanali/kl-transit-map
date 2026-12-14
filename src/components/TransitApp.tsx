@@ -383,6 +383,13 @@ export function TransitApp({ network: net, layout, source }: Props) {
         badges={badges}
       />
 
+      {/* The bot check for votes and alerts stays mounted whatever the panel shows (station card, alerts…). */}
+      {client.available && (
+        <div className="pointer-events-auto absolute bottom-3 right-3 z-30">
+          <Turnstile ref={voteBot} onToken={setVoteToken} />
+        </div>
+      )}
+
       {/* Alerts: new reports on your trip or what you follow. */}
       {banners.length > 0 && (
         <div className="pointer-events-none absolute inset-x-3 top-14 z-20 flex flex-col items-center gap-2 md:left-[400px]">
@@ -576,7 +583,6 @@ export function TransitApp({ network: net, layout, source }: Props) {
               </p>
               {nearMsg && <p role="status" className="text-sm text-muted">{t(nearMsg)}</p>}
             </div>
-            {client.available && <Turnstile ref={voteBot} onToken={setVoteToken} />}
             {saved && <InstallHint saved={saved} onDismiss={() => update((s) => ({ ...s, installHintDismissed: true }))} />}
             <a href="/guide" className="block text-sm font-medium underline underline-offset-2">
               {t("guide.link")}
