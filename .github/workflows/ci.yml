@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22 }
       # Uses the committed package-lock.json when present (commit it after your first `npm install`).
       - run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
