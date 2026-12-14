@@ -45,6 +45,12 @@ create index if not exists votes_ip on public.votes (ip_hash, created_at desc);
 
 create table if not exists public.meta (key text primary key, value text);
 
+-- Newer Supabase projects don't grant table access automatically: phones may read reports only;
+-- the server (service role) may do everything.
+grant usage on schema public to anon, authenticated, service_role;
+grant select on public.reports to anon, authenticated;
+grant all on public.reports, public.report_devices, public.votes, public.meta to service_role;
+
 alter table public.reports enable row level security;
 alter table public.report_devices enable row level security;
 alter table public.votes enable row level security;
