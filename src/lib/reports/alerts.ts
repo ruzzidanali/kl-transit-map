@@ -12,3 +12,9 @@ export function alertsFor(reports: Report[], seen: Set<string>, ctx: AlertContex
     return !!r.lineId && lines.has(r.lineId);
   });
 }
+
+/** Banners showing now, kept in step with the live reports: gone once cleared, hidden or expired; counts refreshed. */
+export function liveBanners(banners: Report[], activeReports: Report[]): Report[] {
+  const byId = new Map(activeReports.map((r) => [r.id, r]));
+  return banners.filter((b) => byId.has(b.id)).map((b) => byId.get(b.id)!);
+}

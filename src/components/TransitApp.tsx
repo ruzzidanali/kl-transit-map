@@ -8,7 +8,7 @@ import { clearSaved, loadSaved, saveSaved, type Saved } from "@/lib/store";
 import { nearestStation, roundCoord } from "@/lib/geo";
 import { decodeHandover, mergeHandover, platformOf } from "@/lib/install";
 import { alertsMode, needsResync, pushSupported, syncAlerts, turnOffAlerts, turnOnAlerts, type AlertsMode } from "@/lib/push/client";
-import { alertsFor } from "@/lib/reports/alerts";
+import { alertsFor, liveBanners } from "@/lib/reports/alerts";
 import { createReportsClient } from "@/lib/reports/client";
 import { effectsFrom } from "@/lib/reports/effects";
 import { REPORT_RADIUS_M } from "@/lib/reports/rules";
@@ -255,6 +255,9 @@ export function TransitApp({ network: net, layout, source }: Props) {
     setBanners((b) => [...b, ...fresh].slice(-3));
   }, [reports, trip, saved, selected]);
 
+  // A banner leaves by itself when its report is cleared, hidden or expires (and shows fresh counts until then).
+  const shownBanners = useMemo(() => liveBanners(banners, reports), [banners, reports]);
+
   const badges = useMemo(() => {
     const out: Record<string, { kind: ReportKind; confirmed: boolean }> = {};
     for (const r of reports) {
@@ -391,9 +394,9 @@ export function TransitApp({ network: net, layout, source }: Props) {
       )}
 
       {/* Alerts: new reports on your trip or what you follow. */}
-      {banners.length > 0 && (
+      {shownBanners.length > 0 && (
         <div className="pointer-events-none absolute inset-x-3 top-14 z-20 flex flex-col items-center gap-2 md:left-[400px]">
-          {banners.map((b) => (
+          {shownBanners.map((b) => (
             <AlertBanner
               key={b.id}
               report={b}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertsFor } from "@/lib/reports/alerts";
+import { alertsFor, liveBanners } from "@/lib/reports/alerts";
 import type { Report } from "@/lib/reports/status";
 
 const NOW = Date.UTC(2026, 11, 9, 2, 0);
@@ -24,5 +24,15 @@ describe("alertsFor", () => {
   });
   it("ignores reports elsewhere", () => {
     expect(alertsFor([r({ id: "e", stationId: "kajang" })], new Set(), ctx, NOW)).toEqual([]);
+  });
+});
+
+describe("banners follow the live reports", () => {
+  it("drop a banner once its report is cleared, hidden or expired, and keep the rest up to date", () => {
+    const a = r({ id: "a", stationId: "masjid-jamek" });
+    const b = r({ id: "b", stationId: "kl-sentral" });
+    const bNow = { ...b, stillCount: 3 };
+    expect(liveBanners([a, b], [bNow]).map((x) => [x.id, x.stillCount])).toEqual([["b", 3]]);
+    expect(liveBanners([a], [])).toEqual([]);
   });
 });
