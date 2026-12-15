@@ -103,10 +103,19 @@ describe("review fixes", () => {
   it("one network address can't flood votes on a report", async () => {
     const id = await create({ deviceId: "device-zzzzzzzzzzzzzzzz" });
     const codes = [];
-    for (let i = 0; i < 4; i++) codes.push((await vote(id, `device-${i}`, "flag", { ip: "198.51.100.9" })).status);
-    expect(codes.slice(0, 2)).toEqual([200, 200]);
-    expect(codes[3]).toBe(429);
+    for (let i = 0; i < 6; i++) codes.push((await vote(id, `device-${i}`, "still", { ip: "198.51.100.9" })).status);
+    // 5 per network per report, so riders sharing WiFi or a carrier's address aren't blocked.
+    expect(codes).toEqual([200, 200, 200, 200, 200, 429]);
     expect((await repo.getReport(id))!.status).not.toBe("hidden");
+  });
+  it("the same choice again from the same phone changes nothing and doesn't use up the network's votes", async () => {
+    const id = await create({ deviceId: "device-zzzzzzzzzzzzzzzz" });
+    const net9 = { ip: "198.51.100.9" };
+    const codes = [];
+    for (let i = 0; i < 4; i++) codes.push((await vote(id, "device-same", "still", net9)).status);
+    for (let i = 0; i < 4; i++) codes.push((await vote(id, `device-o${i}`, "still", net9)).status);
+    expect(codes).toEqual([200, 200, 200, 200, 200, 200, 200, 200]);
+    expect((await repo.getReport(id))!.stillCount).toBe(5);
   });
   it("a Still there from the reporter's own network doesn't confirm", async () => {
     const id = await create();

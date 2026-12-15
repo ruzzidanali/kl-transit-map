@@ -7,7 +7,8 @@ export const DEVICE_PER_HOUR = 3;
 export const DEVICE_STATION_PER_15MIN = 1;
 export const IP_PER_HOUR = 20;
 /** Votes from one network address: per report, and per hour across all reports. */
-export const VOTES_PER_IP_PER_REPORT = 2;
+/** A backstop for wiped phone IDs; 5 so riders sharing WiFi or a mobile carrier's address aren't blocked. */
+export const VOTES_PER_IP_PER_REPORT = 5;
 export const VOTES_PER_IP_PER_HOUR = 30;
 export const MIN_SALT_LENGTH = 16;
 export const FLAGS_TO_HIDE = 3;

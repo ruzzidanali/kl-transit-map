@@ -6,6 +6,16 @@ const min = 60_000;
 const base = { source: "rider" as const, reporter: "dev-a", createdAt: T0 };
 
 describe("computeStatus", () => {
+  it("a phone has one current vote: its later Cleared replaces its Still there", () => {
+    const r = computeStatus({ ...base, votes: [{ device: "dev-b", vote: "still", at: T0 + 2 * min }, { device: "dev-b", vote: "cleared", at: T0 + 3 * min }] }, T0 + 4 * min);
+    expect([r.status, r.stillCount, r.clearedCount]).toEqual(["unconfirmed", 0, 1]);
+    const back = computeStatus({ ...base, votes: [{ device: "dev-b", vote: "cleared", at: T0 + 2 * min }, { device: "dev-b", vote: "still", at: T0 + 3 * min }] }, T0 + 4 * min);
+    expect([back.status, back.stillCount, back.clearedCount]).toEqual(["confirmed", 1, 0]);
+  });
+  it("a flag stays whatever the phone votes", () => {
+    const r = computeStatus({ ...base, votes: [{ device: "dev-b", vote: "flag", at: T0 + min }, { device: "dev-b", vote: "still", at: T0 + 2 * min }] }, T0 + 3 * min);
+    expect([r.flagCount, r.stillCount]).toEqual([1, 1]);
+  });
   it("one rider is unconfirmed", () => {
     expect(computeStatus({ ...base, votes: [] }, T0 + min).status).toBe("unconfirmed");
   });

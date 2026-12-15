@@ -26,6 +26,23 @@ export type Report = {
 export type Vote = { device: string; vote: "still" | "cleared" | "flag"; at: number; ip?: string };
 
 const MIN = 60_000;
+/** One current vote per phone: its latest Still there or Cleared replaces the other. Flags stay as they are. */
+export function currentVotes(votes: Vote[]): Vote[] {
+  const latest = new Map<string, Vote>();
+  for (const v of votes) {
+    if (v.vote === "flag") continue;
+    const cur = latest.get(v.device);
+    if (!cur || v.at >= cur.at) latest.set(v.device, v);
+  }
+  return votes.filter((v) => v.vote === "flag" || latest.get(v.device) === v);
+}
+
+/** What this phone currently says about a report (Still there / Cleared), if anything. */
+export function currentChoiceOf(votes: Vote[], device: string): "still" | "cleared" | null {
+  const mine = currentVotes(votes).find((v) => v.device === device && v.vote !== "flag");
+  return mine ? (mine.vote as "still" | "cleared") : null;
+}
+
 const distinct = (votes: Vote[], kind: Vote["vote"]) => new Set(votes.filter((v) => v.vote === kind).map((v) => v.device));
 
 /** The Waze-style rules: confirm with a second rider, clear with two (or the reporter), hide after enough flags. */
@@ -33,6 +50,7 @@ export function computeStatus(
   r: { source: "rider" | "official"; reporter: string; reporterIp?: string; createdAt: number; votes: Vote[]; moderated?: boolean },
   now: number,
 ): Pick<Report, "status" | "stillCount" | "clearedCount" | "flagCount" | "lastSeenAt"> {
+  r = { ...r, votes: currentVotes(r.votes) };
   const stills = r.votes.filter((v) => v.vote === "still");
   const lastSeenAt = Math.max(r.createdAt, ...stills.map((v) => v.at));
   const flags = distinct(r.votes, "flag");

@@ -10,7 +10,7 @@ import {
   VOTES_PER_IP_PER_HOUR,
   VOTES_PER_IP_PER_REPORT,
 } from "@/lib/reports/rules";
-import { computeStatus, type Report, type Vote } from "@/lib/reports/status";
+import { computeStatus, currentChoiceOf, type Report, type Vote } from "@/lib/reports/status";
 import { cleanNote, distanceM, hashId } from "./checks";
 import { notify, type SendFn } from "./push";
 import type { PushRepo } from "./pushRepo";
@@ -125,12 +125,18 @@ async function vote(id: string, body: unknown, ctx: HandlerCtx): Promise<Handler
   if (!report) return { status: 404, json: { error: "not found" } };
   if (!(await ctx.verify(typeof b.turnstileToken === "string" ? b.turnstileToken : undefined, ctx.ip))) return { status: 403, json: { error: "bot" } };
   const ip = hashId(ctx.ip);
+  const device = hashId(b.deviceId);
+  // 1 phone = 1 current vote: the same choice again changes nothing (and costs the network nothing).
+  if (kind !== "flag" && currentChoiceOf(await repo.votesOf(id), device) === kind) {
+    const { status, stillCount, clearedCount, flagCount, lastSeenAt } = report;
+    return { status: 200, json: { id, status, stillCount, clearedCount, flagCount, lastSeenAt } };
+  }
   if (
     (await repo.countVotes({ ip, reportId: id, sinceMs: now - 24 * 60 * MIN })) >= VOTES_PER_IP_PER_REPORT ||
     (await repo.countVotes({ ip, sinceMs: now - 60 * MIN })) >= VOTES_PER_IP_PER_HOUR
   )
     return { status: 429, json: { error: "limit" } };
-  await repo.addVote(id, hashId(b.deviceId), kind, now, ip);
+  await repo.addVote(id, device, kind, now, ip);
   const fields = await recompute(repo, report, now);
   await pushIfNewlyConfirmed(ctx, report, fields.status);
   return { status: 200, json: { id, ...fields } };
