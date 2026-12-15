@@ -1,3 +1,5 @@
+import { pruneVotes, type MyVotes } from "./reports/votes";
+
 /** Everything personal lives here, in this browser only. Nothing in it is ever sent to the server. */
 export type Saved = {
   v: 1;
@@ -12,6 +14,8 @@ export type Saved = {
   installHintDismissed?: boolean;
   /** Push alerts on this phone: quiet hours in minutes of the day (KL), last daily re-sync. */
   alerts: { on: boolean; quiet: { from: number; to: number } | null; lastSync: number } | null;
+  /** Your Still there / Cleared / Flag per report, so the app remembers them after it is closed. Old ones are dropped. */
+  votes?: MyVotes;
 };
 
 const KEY = "kl-transit:v1";
@@ -66,6 +70,7 @@ export function loadSaved(storage: Storage | null = browserStorage()): Saved {
       deviceId: typeof p.deviceId === "string" && p.deviceId.length >= 16 ? p.deviceId : d.deviceId,
       installHintDismissed: p.installHintDismissed === true,
       alerts: parseAlerts(p.alerts),
+      votes: pruneVotes(p.votes, Date.now()),
     };
   } catch {
     return d;

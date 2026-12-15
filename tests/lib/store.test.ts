@@ -45,4 +45,13 @@ describe("phone-only store", () => {
     clearSaved(st);
     expect(st.getItem("kl-transit:v1")).toBeNull();
   });
+  it("keeps the votes this phone made, and drops broken ones", () => {
+    const st = memStorage();
+    const s = loadSaved(st);
+    s.votes = { r1: { v: "still", at: Date.now() } };
+    saveSaved(s, st);
+    expect(loadSaved(st).votes).toEqual(s.votes);
+    st.setItem("kl-transit:v1", JSON.stringify({ ...s, votes: { r1: { v: "bad", at: 1 } } }));
+    expect(loadSaved(st).votes).toEqual({});
+  });
 });

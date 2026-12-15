@@ -8,6 +8,8 @@ import type { ReportsClient } from "@/lib/reports/client";
 import type { Report } from "@/lib/reports/status";
 import { nextDepartures, type Departure } from "@/lib/trains";
 import { ReportList } from "./ReportList";
+import type { DictKey } from "@/i18n/en";
+import type { MyVotes, VoteChoice } from "@/lib/reports/votes";
 import { ReportSheet } from "./ReportSheet";
 import { LineBadge } from "./LineBadge";
 
@@ -23,7 +25,8 @@ type Props = {
   reports: Report[];
   client: ReportsClient;
   deviceId: string;
-  onVote: (id: string, v: "still" | "cleared" | "flag") => Promise<boolean>;
+  onVote: (id: string, v: VoteChoice) => Promise<DictKey | null>;
+  myVotes: MyVotes;
   following: boolean;
   onFollow: () => void;
   /** Open straight into the report form (from "Report what's happening"). */
@@ -31,7 +34,7 @@ type Props = {
 };
 
 /** A station's lines, interchanges and the next simulated departures, refreshed every 2 s. */
-export function StationCard({ net, stationId, now, onFrom, onTo, onClose, reports, client, deviceId, onVote, following, onFollow, startReporting = false }: Props) {
+export function StationCard({ net, stationId, now, onFrom, onTo, onClose, reports, client, deviceId, onVote, myVotes, following, onFollow, startReporting = false }: Props) {
   const [reporting, setReporting] = useState(startReporting);
   useEffect(() => setReporting(startReporting), [stationId, startReporting]);
   const t = useT();
@@ -92,7 +95,7 @@ export function StationCard({ net, stationId, now, onFrom, onTo, onClose, report
       {reporting && <ReportSheet net={net} stationId={stationId} deviceId={deviceId} client={client} onClose={() => setReporting(false)} />}
       <div>
         <h3 className="mb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-muted">{t("reports.title")}</h3>
-        <ReportList reports={reports} available={client.available} onVote={onVote} now={now().getTime()} />
+        <ReportList reports={reports} available={client.available} onVote={onVote} myVotes={myVotes} now={now().getTime()} />
       </div>
 
       <div>

@@ -21,7 +21,7 @@ export type ReportsClient = {
   /** Calls back on every insert/update; `onState` says whether the live channel is up. Returns a stop function. */
   subscribe(onChange: (r: Report) => void, onState?: (live: boolean) => void): () => void;
   create(body: CreateBody): Promise<{ ok: boolean; status: number; id?: string; merged?: boolean; error?: string }>;
-  vote(id: string, deviceId: string, vote: "still" | "cleared" | "flag", turnstileToken?: string): Promise<{ ok: boolean; status: number }>;
+  vote(id: string, deviceId: string, vote: "still" | "cleared" | "flag", turnstileToken?: string): Promise<{ ok: boolean; status: number; error?: string }>;
 };
 
 const offline: ReportsClient = {

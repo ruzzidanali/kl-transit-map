@@ -3,30 +3,30 @@
 import { useState } from "react";
 import { useT } from "@/i18n";
 import type { Report } from "@/lib/reports/status";
+import type { DictKey } from "@/i18n/en";
+import type { MyVotes, VoteChoice } from "@/lib/reports/votes";
 import { KIND_COLOR, KIND_ICON, KIND_KEY } from "./reportStyle";
 
 export function riders(r: Report) {
   return 1 + r.stillCount;
 }
 
-/** Live reports at a station, each with Still there / Cleared / Flag. */
-export function ReportList({ reports, available, onVote, now }: { reports: Report[]; available: boolean; onVote: (id: string, v: "still" | "cleared" | "flag") => Promise<boolean>; now: number }) {
+const CHOICE_KEY = { still: "reports.still", cleared: "reports.cleared", flag: "reports.flag" } as const;
+
+/** Live reports at a station, each with Still there / Cleared / Flag. What this phone already said is remembered (on the phone). */
+export function ReportList({ reports, available, onVote, myVotes, now }: { reports: Report[]; available: boolean; onVote: (id: string, v: VoteChoice) => Promise<DictKey | null>; myVotes: MyVotes; now: number }) {
   const t = useT();
-  const [voted, setVoted] = useState<Record<string, string>>({});
-  const [failed, setFailed] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ id: string; key: DictKey } | null>(null);
   if (!available) return <p className="text-sm text-muted">{t("reports.unavailable")}</p>;
   if (!reports.length) return <p className="text-sm text-muted">{t("reports.none")}</p>;
-  const vote = async (id: string, v: "still" | "cleared" | "flag") => {
-    setVoted((m) => ({ ...m, [id]: v }));
+  const vote = async (id: string, v: VoteChoice) => {
+    if (busy) return;
+    setBusy(id);
     setFailed(null);
-    const ok = await onVote(id, v);
-    if (!ok) setFailed(id);
-    if (!ok)
-      setVoted((m) => {
-        const next = { ...m };
-        delete next[id];
-        return next;
-      });
+    const err = await onVote(id, v);
+    setBusy(null);
+    if (err) setFailed({ id, key: err });
   };
   return (
     <ul className="space-y-2">
@@ -59,26 +59,44 @@ export function ReportList({ reports, available, onVote, now }: { reports: Repor
               )}{" "}
               · {mins < 1 ? t("reports.justNow") : t("reports.ago", { n: mins })}
             </p>
-            {failed === r.id && <p role="status" className="mt-1.5 text-xs text-red-700 dark:text-red-300">{t("report.failed")}</p>}
-            {r.source === "rider" &&
-              (voted[r.id] ? (
-                <p className="mt-1.5 text-xs text-muted">{t("reports.thanks")}</p>
-              ) : (
-                <div className="mt-1.5 flex gap-1.5">
-                  <button onClick={() => vote(r.id, "still")} className="rounded-lg border border-line px-2 py-1 text-xs dark:border-white/10">
-                    {t("reports.still")}
-                  </button>
-                  <button onClick={() => vote(r.id, "cleared")} className="rounded-lg border border-line px-2 py-1 text-xs dark:border-white/10">
-                    {t("reports.cleared")}
-                  </button>
-                  <button onClick={() => vote(r.id, "flag")} className="ml-auto rounded-lg px-2 py-1 text-xs text-muted">
-                    {t("reports.flag")}
-                  </button>
-                </div>
-              ))}
+            {failed?.id === r.id && <p role="status" className="mt-1.5 text-xs text-red-700 dark:text-red-300">{t(failed.key)}</p>}
+            {r.source === "rider" && (
+              <VoteRow mine={myVotes[r.id]?.v} busy={busy === r.id} onVote={(v) => vote(r.id, v)} />
+            )}
           </li>
         );
       })}
     </ul>
+  );
+}
+
+function VoteRow({ mine, busy, onVote }: { mine?: VoteChoice; busy: boolean; onVote: (v: VoteChoice) => void }) {
+  const t = useT();
+  const btn = "rounded-lg border border-line px-2 py-1 text-xs disabled:opacity-50 dark:border-white/10";
+  if (mine === "flag") return <p className="mt-1.5 text-xs text-muted">{t("reports.thanks")}</p>;
+  if (mine) {
+    // Things change at a station: you can switch between Still there and Cleared.
+    const other: VoteChoice = mine === "still" ? "cleared" : "still";
+    return (
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="text-muted">{t("vote.you", { v: t(CHOICE_KEY[mine]) })}</span>
+        <button disabled={busy} onClick={() => onVote(other)} className={btn}>
+          {t("vote.change", { v: t(CHOICE_KEY[other]) })}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-1.5 flex gap-1.5">
+      <button disabled={busy} onClick={() => onVote("still")} className={btn}>
+        {t("reports.still")}
+      </button>
+      <button disabled={busy} onClick={() => onVote("cleared")} className={btn}>
+        {t("reports.cleared")}
+      </button>
+      <button disabled={busy} onClick={() => onVote("flag")} className="ml-auto rounded-lg px-2 py-1 text-xs text-muted disabled:opacity-50">
+        {t("reports.flag")}
+      </button>
+    </div>
   );
 }

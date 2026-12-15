@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Layout } from "@/data/layout";
 import { I18nProvider, pickLang, translate, type Lang } from "@/i18n";
-import type { DictKey } from "@/i18n/en";
 import { clearSaved, loadSaved, saveSaved, type Saved } from "@/lib/store";
 import { nearestStation, roundCoord } from "@/lib/geo";
 import { decodeHandover, mergeHandover, platformOf } from "@/lib/install";
 import { alertsMode, needsResync, pushSupported, syncAlerts, turnOffAlerts, turnOnAlerts, type AlertsMode } from "@/lib/push/client";
 import { alertsFor, liveBanners } from "@/lib/reports/alerts";
+import { pruneVotes, rememberVote, voteErrorKey, waitForToken, type VoteChoice } from "@/lib/reports/votes";
+import type { DictKey } from "@/i18n/en";
 import { createReportsClient } from "@/lib/reports/client";
 import { effectsFrom } from "@/lib/reports/effects";
 import { REPORT_RADIUS_M } from "@/lib/reports/rules";
@@ -103,14 +104,25 @@ export function TransitApp({ network: net, layout, source }: Props) {
   // One bot-check token for votes, reset after every use (tokens work once).
   const [voteToken, setVoteToken] = useState<string | undefined>();
   const voteBot = useRef<TurnstileHandle>(null);
+  const voteTokenRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    voteTokenRef.current = voteToken;
+  }, [voteToken]);
+  // Waits briefly for the bot check (it needs a moment after the app opens), remembers a vote that went through
+  // on this phone, and returns why one didn't (null = counted).
   const castVote = useCallback(
-    async (id: string, v: "still" | "cleared" | "flag") => {
-      if (!saved) return false;
-      const res = await client.vote(id, saved.deviceId, v, voteToken);
+    async (id: string, v: VoteChoice): Promise<DictKey | null> => {
+      if (!saved) return "vote.failed";
+      const token = await waitForToken(() => voteTokenRef.current);
+      const res = await client.vote(id, saved.deviceId, v, token);
+      voteTokenRef.current = undefined;
+      setVoteToken(undefined);
       voteBot.current?.reset();
-      return res.ok;
+      if (!res.ok) return voteErrorKey(res);
+      update((s) => ({ ...s, votes: rememberVote(pruneVotes(s.votes, Date.now()), id, v, Date.now()) }));
+      return null;
     },
-    [client, saved, voteToken],
+    [client, saved, update],
   );
   // The first batch of reports also goes to the planner (a shared link with a closure shows its warning at once).
   const gotFirst = useRef(false);
@@ -513,6 +525,7 @@ export function TransitApp({ network: net, layout, source }: Props) {
             client={client}
             deviceId={saved?.deviceId ?? ""}
             onVote={castVote}
+            myVotes={saved?.votes ?? {}}
             following={!!saved?.following.stations.includes(selected)}
             onFollow={() => toggleFollowStation(selected)}
             startReporting={reportingAt === selected}
