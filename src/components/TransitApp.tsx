@@ -31,12 +31,20 @@ import { MapView, type MapHandle } from "./MapView";
 import { StationCard } from "./StationCard";
 import { StationSearch } from "./StationSearch";
 import { TripResult } from "./TripResult";
+import { NearbySheet } from "./NearbySheet";
+import { RideWithMe } from "./RideWithMe";
+import { FirstTimeCard } from "./FirstTimeCard";
+import { planFromHere } from "@/lib/fromHere";
+import { locate } from "@/lib/locate";
+import { unlockAudio } from "@/lib/chime";
+import type { StartWalk } from "@/lib/guide/steps";
 
 type Props = { network: Network; layout: Layout; source: "live" | "bundled" };
 /** Public code repository (set NEXT_PUBLIC_REPO_URL); only https links are shown. */
 const REPO = /^https:\/\//.test(process.env.NEXT_PUBLIC_REPO_URL ?? "") ? process.env.NEXT_PUBLIC_REPO_URL! : "";
 /** A trip, plus the arrive-by answer when that mode was used (leaveAt null = nothing arrives in time). */
-type PlannedTrip = Trip & { arriveBy?: { leaveAt: number | null; target: number }; notes?: TripNote[]; blocked?: boolean; changed?: boolean };
+/** `ref`: the date the trip was planned for (its start time is seconds on that KL day). */
+type PlannedTrip = Trip & { arriveBy?: { leaveAt: number | null; target: number }; notes?: TripNote[]; blocked?: boolean; changed?: boolean; startWalk?: StartWalk; ref?: Date };
 const SPEEDS = [1, 10, 60] as const;
 
 /** A Date for today (KL time) at the given "HH:MM". */
@@ -75,6 +83,12 @@ export function TransitApp({ network: net, layout, source }: Props) {
   const [ignoreReports, setIgnoreReports] = useState(false);
   const [reportingAt, setReportingAt] = useState<string | null>(null);
   const [nearMsg, setNearMsg] = useState<DictKey | null>(null);
+  // "From: my location": the rider's position, in memory only (never sent or stored).
+  const [here, setHere] = useState<{ lat: number; lon: number } | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [nearbyOpen, setNearbyOpen] = useState(false);
+  // Ride with me follows a frozen copy of the trip: the planner re-plans every minute in "leave now" mode.
+  const [guide, setGuide] = useState<{ trip: PlannedTrip; to: string; startAt: Date } | null>(null);
   const [offline, setOffline] = useState(false);
   // Push alerts.
   const [alertsOpen, setAlertsOpen] = useState(false);
@@ -229,6 +243,14 @@ export function TransitApp({ network: net, layout, source }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to]);
   const trip = useMemo((): PlannedTrip | null | undefined => {
+    if (here && to) {
+      // From my location: try the 3 nearest stations (each after the walk there) and keep the earliest arrival.
+      const used = ignoreReports ? [] : planReports;
+      const when = mode === "at" && leaveAt ? todayAt(leaveAt) : now();
+      const res = planFromHere(net, here, to, when, (n, f, t_, w) => planWithReports(n, f, t_, w, used, now()).trip);
+      if (!res) return null;
+      return Object.assign(res.trip, { notes: tripNotes(res.trip, planReports, now()), changed: !ignoreReports && effectsFrom(planReports, now()).length > 0, startWalk: res.start, ref: when });
+    }
     if (!from || !to) return undefined;
     if (mode === "by" && leaveAt) {
       // "Arrive by 00:20" asked in the evening means tonight, i.e. tomorrow's date.
@@ -243,15 +265,17 @@ export function TransitApp({ network: net, layout, source }: Props) {
         notes: tripNotes(found, planReports, now()),
         changed: !ignoreReports && effectsFrom(planReports, now()).length > 0,
         blocked: res.blockedFallback,
+        ref: target,
       });
     }
     const used = ignoreReports ? [] : planReports;
-    const res = planWithReports(net, from, to, mode === "at" && leaveAt ? todayAt(leaveAt) : now(), used, now());
+    const when = mode === "at" && leaveAt ? todayAt(leaveAt) : now();
+    const res = planWithReports(net, from, to, when, used, now());
     // Notes always show what riders report, even when the plan ignores them.
     const notes = ignoreReports && res.trip ? tripNotes(res.trip, planReports, now()) : res.notes;
-    return res.trip ? Object.assign(res.trip, { notes, blocked: res.blockedFallback, changed: !ignoreReports && effectsFrom(planReports, now()).length > 0 }) : null;
+    return res.trip ? Object.assign(res.trip, { notes, blocked: res.blockedFallback, changed: !ignoreReports && effectsFrom(planReports, now()).length > 0, ref: when }) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [net, from, to, leaveAt, mode, minute, planReports, ignoreReports]);
+  }, [net, from, to, here, leaveAt, mode, minute, planReports, ignoreReports]);
 
   // New reports touching this trip or anything followed become banners (each once).
   useEffect(() => {
@@ -368,12 +392,41 @@ export function TransitApp({ network: net, layout, source }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeKey]);
 
-  const onStation = useCallback((id: string) => setSelected(id), []);
+  const onStation = useCallback((id: string) => {
+    setNearbyOpen(false);
+    setSelected(id);
+  }, []);
   const swap = () => {
+    setHere(null);
     setFrom(to);
     setTo(from);
   };
+  const fromRef = useRef(from);
+  useEffect(() => {
+    fromRef.current = from;
+  }, [from]);
+  const fromMyLocation = async () => {
+    const before = fromRef.current;
+    setLocating(true);
+    setNearMsg("near.locating");
+    const r = await locate();
+    setLocating(false);
+    if (typeof r === "string") return setNearMsg(r === "denied" ? "near.denied" : "near.unavailable");
+    setNearMsg(null);
+    // The rider picked a station by hand while we were locating: theirs wins.
+    if (fromRef.current !== before) return;
+    setFrom(null);
+    setHere(r);
+  };
+  const openGuide = () => {
+    if (!trip || !to) return;
+    unlockAudio(); // inside the tap, so iPhone allows the chime later
+    const ref = trip.ref ?? now();
+    const startAt = new Date(ref.getTime() + (trip.start - klSeconds(ref)) * 1000);
+    setGuide({ trip, to, startAt });
+  };
   const reset = () => {
+    setHere(null);
     setFrom(null);
     setTo(null);
     setSelected(null);
@@ -504,6 +557,24 @@ export function TransitApp({ network: net, layout, source }: Props) {
             onUnfollowLine={toggleFollowLine}
             onClose={() => setAlertsOpen(false)}
           />
+        ) : nearbyOpen ? (
+          <NearbySheet
+            net={net}
+            onFrom={(id) => {
+              setHere(null);
+              setFrom(id);
+              setNearbyOpen(false);
+            }}
+            onTo={(id) => {
+              setTo(id);
+              setNearbyOpen(false);
+            }}
+            onShow={(id) => {
+              setNearbyOpen(false);
+              setSelected(id);
+            }}
+            onClose={() => setNearbyOpen(false)}
+          />
         ) : selected ? (
           <StationCard
             net={net}
@@ -533,11 +604,35 @@ export function TransitApp({ network: net, layout, source }: Props) {
         ) : (
           <div className="space-y-4">
             <div className="relative space-y-2">
-              <StationSearch net={net} label={t("plan.from")} value={from} onChange={setFrom} />
+              {here ? (
+                <div>
+                  <p className="mb-1 block text-[11px] font-medium uppercase tracking-[0.14em] text-muted">{t("plan.from")}</p>
+                  <div className="flex items-center justify-between rounded-xl border border-line bg-white/60 px-3 py-2 text-[15px] dark:border-white/10 dark:bg-white/5">
+                    <span>📍 {t("plan.fromHere")}</span>
+                    <button onClick={() => setHere(null)} aria-label={t("plan.clear")} className="px-1 text-muted">
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <StationSearch net={net} label={t("plan.from")} value={from} onChange={setFrom} />
+              )}
+              {!here && (
+                <button onClick={() => void fromMyLocation()} disabled={locating} className="rounded-full border border-line px-3 py-1 text-xs font-medium disabled:opacity-50 dark:border-white/10">
+                  {t("plan.myLocation")}
+                </button>
+              )}
+              {nearMsg?.startsWith("near.") && (
+                <p role="status" className="text-sm text-muted">
+                  {t(nearMsg)}
+                </p>
+              )}
               <StationSearch net={net} label={t("plan.to")} value={to} onChange={setTo} />
-              <button onClick={swap} aria-label={t("plan.swap")} className="absolute right-2 top-[42px] z-10 grid h-8 w-8 translate-y-5 place-items-center rounded-full border border-line bg-paper text-sm shadow-sm dark:border-white/10 dark:bg-night-2">
+              {!here && (
+                <button onClick={swap} aria-label={t("plan.swap")} className="absolute right-2 top-[42px] z-10 grid h-8 w-8 translate-y-5 place-items-center rounded-full border border-line bg-paper text-sm shadow-sm dark:border-white/10 dark:bg-night-2">
                 ⇅
               </button>
+              )}
             </div>
             <div className="flex items-center gap-2 text-sm">
               <label htmlFor="leave-mode" className="text-muted">
@@ -566,13 +661,31 @@ export function TransitApp({ network: net, layout, source }: Props) {
             </div>
 
             {trip === null && <p className="rounded-xl bg-ink/5 p-3 text-sm dark:bg-white/5">{t("plan.noTrains")}</p>}
-            {trip && <TripResult net={net} trip={trip} arriveBy={trip.arriveBy} notes={trip.notes} blocked={trip.blocked} saved={isSaved} onSave={saveTrip} />}
+            {trip && (
+              <TripResult
+                net={net}
+                trip={trip}
+                arriveBy={trip.arriveBy}
+                notes={trip.notes}
+                blocked={trip.blocked}
+                saved={isSaved}
+                onSave={here ? undefined : saveTrip}
+                startWalk={trip.startWalk}
+                onGuide={openGuide}
+              />
+            )}
             {trip && (trip.changed || ignoreReports) && (
               <button onClick={() => setIgnoreReports((v) => !v)} className="text-sm underline underline-offset-2">
                 {ignoreReports ? t("trip.withReports") : t("trip.withoutReports")}
               </button>
             )}
 
+            {!from && !to && !here && saved && !saved.firstTimeDismissed && (
+              <FirstTimeCard onNearby={() => setNearbyOpen(true)} onClose={() => update((s) => ({ ...s, firstTimeDismissed: true }))} />
+            )}
+            <button onClick={() => setNearbyOpen(true)} className="w-full rounded-xl border border-line px-3 py-2 text-sm font-medium dark:border-white/15">
+              {t("near.button")}
+            </button>
             {!from && !to && (
               <div className="space-y-4 text-sm text-muted">
                 {saved && (
@@ -597,7 +710,7 @@ export function TransitApp({ network: net, layout, source }: Props) {
               <p className="text-center text-[11px] text-muted">
                 {offline ? t("reports.offline") : !client.available ? t("reports.unavailable") : live === "live" ? `● ${t("reports.live")}` : t("reports.reconnecting")}
               </p>
-              {nearMsg && <p role="status" className="text-sm text-muted">{t(nearMsg)}</p>}
+              {nearMsg && !nearMsg.startsWith("near.") && <p role="status" className="text-sm text-muted">{t(nearMsg)}</p>}
             </div>
             {saved && <InstallHint saved={saved} onDismiss={() => update((s) => ({ ...s, installHintDismissed: true }))} />}
             <a href="/guide" className="block text-sm font-medium underline underline-offset-2">
@@ -649,6 +762,7 @@ export function TransitApp({ network: net, layout, source }: Props) {
           </p>
         </footer>
       </aside>
+      {guide && <RideWithMe net={net} trip={guide.trip} startAt={guide.startAt} startWalk={guide.trip.startWalk} toStation={guide.to} now={now} onClose={() => setGuide(null)} />}
     </main>
     </I18nProvider>
   );

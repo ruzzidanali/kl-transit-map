@@ -15,6 +15,14 @@ function memStorage(): Storage {
 const broken = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); }, removeItem() { throw new Error("blocked"); } } as unknown as Storage;
 
 describe("phone-only store", () => {
+  it("remembers that the first-time card was closed, and defaults to not closed", () => {
+    const st = memStorage();
+    const s = loadSaved(st);
+    expect(s.firstTimeDismissed).toBe(false);
+    s.firstTimeDismissed = true;
+    saveSaved(s, st);
+    expect(loadSaved(st).firstTimeDismissed).toBe(true);
+  });
   it("round-trips what was saved", () => {
     const st = memStorage();
     const s = loadSaved(st);

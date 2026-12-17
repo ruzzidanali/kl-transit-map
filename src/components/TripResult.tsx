@@ -4,6 +4,9 @@ import { lineName, useT } from "@/i18n";
 import { fmtClock, fmtMins } from "@/lib/drawing";
 import type { Network } from "@/lib/network";
 import type { Trip, TripNote } from "@/lib/route";
+import { doorToDoor, type StartWalk } from "@/lib/guide/steps";
+import { fmtDistance } from "@/lib/locate";
+import { DirectionsMenu } from "./DirectionsMenu";
 import { KIND_ICON, KIND_KEY } from "./reportStyle";
 import { LineBadge } from "./LineBadge";
 
@@ -17,14 +20,21 @@ type Props = {
   blocked?: boolean;
   saved?: boolean;
   onSave?: () => void;
+  /** Walk from the rider's location to the first station ("From: my location"). */
+  startWalk?: StartWalk;
+  /** Opens "Ride with me". */
+  onGuide?: () => void;
 };
 
-export function TripResult({ net, trip, arriveBy, notes = [], blocked = false, saved = false, onSave }: Props) {
+export function TripResult({ net, trip, arriveBy, notes = [], blocked = false, saved = false, onSave, startWalk, onGuide }: Props) {
   const t = useT();
   const name = (id: string) => net.stations.find((s) => s.id === id)?.name ?? id;
   const line = (id: string) => net.lines.find((l) => l.id === id)!;
   const changes = Math.max(0, trip.legs.length - 1);
   const firstWait = trip.legs[0]?.waitSec ?? 0;
+  // Counting the walk from the rider's location, when there is one.
+  const door = doorToDoor(trip, startWalk);
+  const walksIn = !!startWalk && !startWalk.far;
   const walksAfter = (i: number) => trip.walks.filter((w) => w.after === i);
   const isLast = (i: number) => i === trip.legs.length - 1;
   const walkRow = (w: Trip["walks"][number], k: number) => (
@@ -41,11 +51,11 @@ export function TripResult({ net, trip, arriveBy, notes = [], blocked = false, s
       <div className="flex items-end justify-between gap-3">
         <div>
           <p className="font-mono text-4xl font-medium tracking-tight">
-            {trip.minutes}
+            {door.minutes}
             <span className="ml-1 text-base text-muted">{t("trip.min")}</span>
           </p>
           <p className="text-sm text-muted">
-            {trip.legs.length ? `${fmtClock(trip.legs[0].depart)} → ${fmtClock(trip.arrive)}` : t("trip.walk")} ·{" "}
+            {walksIn ? `${fmtClock(door.start)} → ${fmtClock(trip.arrive)}` : trip.legs.length ? `${fmtClock(trip.legs[0].depart)} → ${fmtClock(trip.arrive)}` : t("trip.walk")} ·{" "}
             {changes === 0 ? t("trip.noChanges") : changes === 1 ? t("trip.oneChange") : t("trip.changes", { n: changes })}
           </p>
         </div>
@@ -56,6 +66,12 @@ export function TripResult({ net, trip, arriveBy, notes = [], blocked = false, s
         )}
         {!arriveBy && firstWait > 30 * 60 && <p className="max-w-40 text-right text-xs text-muted">{t("trip.firstTrain")}</p>}
       </div>
+
+      {onGuide && (
+        <button onClick={onGuide} className="w-full rounded-xl bg-ink py-2.5 text-sm font-semibold text-paper dark:bg-paper dark:text-ink">
+          {t("ride.button")}
+        </button>
+      )}
 
       {blocked && (
         <p role="alert" className="rounded-xl border border-red-600/40 bg-red-600/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
@@ -90,6 +106,20 @@ export function TripResult({ net, trip, arriveBy, notes = [], blocked = false, s
           <p className="rounded-xl bg-ink/5 px-3 py-2 text-sm dark:bg-white/5">{t("trip.noneInTime", { t: fmtClock(arriveBy.target), a: fmtClock(trip.arrive) })}</p>
         ))}
       <ol className="relative space-y-3">
+        {startWalk && (
+          <li className="flex flex-wrap items-center gap-2 pl-1 text-sm">
+            <span aria-hidden>{startWalk.far ? "🚗" : "🚶"}</span>
+            <span>
+              {startWalk.far
+                ? t("trip.farToStation", { s: name(startWalk.stationId), m: fmtDistance(startWalk.metres ?? 0) })
+                : t("trip.walkToStation", { s: name(startWalk.stationId), n: startWalk.minutes })}
+            </span>
+            {(() => {
+              const st = net.stations.find((x) => x.id === startWalk.stationId);
+              return st ? <DirectionsMenu lat={st.lat} lon={st.lon} /> : null;
+            })()}
+          </li>
+        )}
         {walksAfter(-1).map(walkRow)}
         {trip.legs.map((leg, i) => {
           const l = line(leg.lineId);

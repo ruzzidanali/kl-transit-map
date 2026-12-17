@@ -12,6 +12,8 @@ export type Saved = {
   deviceId: string;
   /** The install hint was dismissed on this phone. */
   installHintDismissed?: boolean;
+  /** The "first time on the train?" card was closed on this phone. */
+  firstTimeDismissed?: boolean;
   /** Push alerts on this phone: quiet hours in minutes of the day (KL), last daily re-sync. */
   alerts: { on: boolean; quiet: { from: number; to: number } | null; lastSync: number } | null;
   /** Your Still there / Cleared / Flag per report, so the app remembers them after it is closed. Old ones are dropped. */
@@ -28,7 +30,7 @@ const uuid = () =>
         return (c === "x" ? r : (r & 3) | 8).toString(16);
       });
 
-const defaults = (): Saved => ({ v: 1, savedTrips: [], following: { stations: [], lines: [] }, recent: [], lang: null, theme: null, deviceId: uuid(), alerts: null });
+const defaults = (): Saved => ({ v: 1, savedTrips: [], following: { stations: [], lines: [] }, recent: [], lang: null, theme: null, deviceId: uuid(), alerts: null, firstTimeDismissed: false });
 
 const browserStorage = (): Storage | null => {
   try {
@@ -69,6 +71,7 @@ export function loadSaved(storage: Storage | null = browserStorage()): Saved {
       theme: p.theme === "light" || p.theme === "dark" ? p.theme : null,
       deviceId: typeof p.deviceId === "string" && p.deviceId.length >= 16 ? p.deviceId : d.deviceId,
       installHintDismissed: p.installHintDismissed === true,
+      firstTimeDismissed: p.firstTimeDismissed === true,
       alerts: parseAlerts(p.alerts),
       votes: pruneVotes(p.votes, Date.now()),
     };
